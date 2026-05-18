@@ -1299,7 +1299,6 @@ async function checkUrlCallback() {
   try {
     const resp = await fetch('https://accounts.spotify.com/api/token', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: 'authorization_code',
         code,
@@ -1309,9 +1308,15 @@ async function checkUrlCallback() {
       })
     });
  
-    const data = await resp.json();
+    const responseText = await resp.text();
+    let data;
+    try {
+      data = JSON.parse(responseText);
+    } catch {
+      throw new Error(responseText || `Réponse Spotify invalide (${resp.status})`);
+    }
  
-    if (data.error) throw new Error(data.error_description || data.error);
+    if (!resp.ok || data.error) throw new Error(data.error_description || data.error || `Erreur Spotify (${resp.status})`);
  
     state.accessToken = data.access_token;
     state.refreshToken = data.refresh_token;
@@ -1338,7 +1343,6 @@ async function refreshAccessToken() {
  
   const resp = await fetch('https://accounts.spotify.com/api/token', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
