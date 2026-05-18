@@ -900,9 +900,9 @@
           <label>Client ID</label>
           <input type="text" id="clientId" placeholder="Votre Spotify Client ID" autocomplete="off">
         </div>
-        <div class="form-group">
-          <label>Client Secret</label>
-          <input type="password" id="clientSecret" placeholder="Votre Client Secret">
+        <div class="form-group" style="display:none;">
+          <label>Client Secret <span style="color:var(--text3);font-size:0.65rem;">(non requis – PKCE)</span></label>
+          <input type="password" id="clientSecret" placeholder="Non utilisé">
         </div>
         <div class="form-group">
           <label>Redirect URI</label>
@@ -1232,7 +1232,16 @@ function saveToStorage() {
 // ============================================================
 // AUTH
 // ============================================================
-function startAuth() {
+async function generatePkceChallenge() {
+  const verifier = generateRandomString(64);
+  const data = new TextEncoder().encode(verifier);
+  const hash = await crypto.subtle.digest('SHA-256', data);
+  const challenge = btoa(String.fromCharCode(...new Uint8Array(hash)))
+    .replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
+  return { verifier, challenge };
+}
+
+async function startAuth() {
   const clientId = document.getElementById('clientId').value.trim();
   const redirectUri = document.getElementById('redirectUri').value.trim();
  
@@ -1249,17 +1258,21 @@ function startAuth() {
   ].join(' ');
  
   const state_param = generateRandomString(16);
+  const { verifier, challenge } = await generatePkceChallenge();
+
   sessionStorage.setItem('spotify_auth_state', state_param);
   sessionStorage.setItem('spotify_client_id', clientId);
-  sessionStorage.setItem('spotify_client_secret', document.getElementById('clientSecret').value.trim());
   sessionStorage.setItem('spotify_redirect_uri', redirectUri);
+  sessionStorage.setItem('spotify_pkce_verifier', verifier);
  
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
     scope: scopes,
     redirect_uri: redirectUri,
-    state: state_param
+    state: state_param,
+    code_challenge_method: 'S256',
+    code_challenge: challenge
   });
  
   window.location.href = 'https://accounts.spotify.com/authorize?' + params.toString();
@@ -1281,30 +1294,30 @@ async function checkUrlCallback() {
   window.history.replaceState({}, '', window.location.pathname);
  
   const clientId = sessionStorage.getItem('spotify_client_id');
-  const clientSecret = sessionStorage.getItem('spotify_client_secret');
   const redirectUri = sessionStorage.getItem('spotify_redirect_uri');
+  const verifier = sessionStorage.getItem('spotify_pkce_verifier');
  
-  if (!clientId || !clientSecret) {
+  if (!clientId || !verifier) {
     showToast('Session expirée, recommencez', 'error');
     return;
   }
  
   // Restore sidebar values
   document.getElementById('clientId').value = clientId;
-  document.getElementById('clientSecret').value = clientSecret;
   document.getElementById('redirectUri').value = redirectUri;
  
-  addLog('Échange du code d\'autorisation...', 'info');
+  addLog('Échange du code d\'autorisation (PKCE)...', 'info');
  
   try {
     const resp = await fetch('https://accounts.spotify.com/api/token', {
       method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body: new URLSearchParams({
         grant_type: 'authorization_code',
         code,
         redirect_uri: redirectUri,
         client_id: clientId,
-        client_secret: clientSecret
+        code_verifier: verifier
       })
     });
  
@@ -1336,18 +1349,17 @@ async function checkUrlCallback() {
  
 async function refreshAccessToken() {
   const clientId = document.getElementById('clientId').value.trim();
-  const clientSecret = document.getElementById('clientSecret').value.trim();
   const refreshToken = state.refreshToken;
  
-  if (!refreshToken || !clientId || !clientSecret) return false;
+  if (!refreshToken || !clientId) return false;
  
   const resp = await fetch('https://accounts.spotify.com/api/token', {
     method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
       grant_type: 'refresh_token',
       refresh_token: refreshToken,
-      client_id: clientId,
-      client_secret: clientSecret
+      client_id: clientId
     })
   });
  
